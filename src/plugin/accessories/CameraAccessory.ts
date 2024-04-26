@@ -14,7 +14,7 @@ import {
   AudioRecordingCodecType,
   AudioRecordingSamplerate,
 } from 'homebridge';
-
+import http from 'http';
 import { EufySecurityPlatform } from '../platform';
 import { DeviceAccessory } from './Device';
 
@@ -405,11 +405,15 @@ export class CameraAccessory extends DeviceAccessory {
     //   });
     // }
 
-    if (this.device.isDoorbell()) {
+    if (true || this.device.isDoorbell()) {
       this.registerCharacteristic({
         serviceType: SERV.Doorbell,
         characteristicType: CHAR.ProgrammableSwitchEvent,
         onValue: (service, characteristic) => {
+          this.initHttpEndpoint(() =>  {
+            this.log.debug(`is ringing`);
+            return characteristic.updateValue(CHAR.ProgrammableSwitchEvent.SINGLE_PRESS);
+          });
           this.device.on('rings', () => this.onDeviceRingsPushNotification(characteristic),
           );
         },
@@ -417,6 +421,44 @@ export class CameraAccessory extends DeviceAccessory {
     }
 
   }
+
+  initHttpEndpoint(ringCallback : ()=>void) {
+    const server = http.createServer();
+    server.listen(8081);
+    server.on('request', (request: http.IncomingMessage, response: http.ServerResponse) => {
+      let results = {
+        error: true,
+        message: 'Malformed URL.'
+      };
+      if (request.url) {
+        const spliturl = request.url.split('?');
+        if (spliturl.length == 2) {
+          const name = decodeURIComponent(spliturl[1]).split('=')[0];
+          results = this.httpHandler(spliturl[0], name, ringCallback);
+        }
+      }
+      response.writeHead(results.error ? 500 : 200);
+      response.write(JSON.stringify(results));
+      response.end();
+    });
+}
+private httpHandler(fullpath: string, name: string, ringCallback : ()=>void) {
+    const path = fullpath.split('/').filter((value) => value.length > 0);
+    switch (path[0]) {
+      case 'doorbell':
+          ringCallback();
+        return {
+          error: false,
+          message: 'Doorbell switched on.'
+        };;
+        break;
+      default:
+        return {
+          error: true,
+          message: 'First directory level must be "motion" or "doorbell", got "' + path[0] + '".'
+        };
+    }
+}
 
   // This private function sets up the motion sensor characteristics for the accessory.
   private setupMotionFunction() {
